@@ -1,0 +1,24 @@
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+.clang_complete
+.gcc-flags.json
+
+# Editors
+.vscode/
+!.vscode/extensions.json
+.idea/
+*.code-workspace
+
+# Per-machine agent overrides.
+.claude/settings.local.json
+
+# Local secrets / overrides
+secrets.h
+src/secrets.h
+platformio-local.ini
+
+# OS
+.DS_Store
+Thumbs.db

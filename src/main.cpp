@@ -1,0 +1,314 @@
+// Nixie clock: GRA & AFCH NCS314-8C v2.2 shield on an Arduino UNO R4 WiFi.
+// Shows local time and local temperature, both sourced over WiFi.
+
+#include <Arduino.h>
+#ifdef DEBUG_SERIAL
+#include <WiFiS3.h>
+#endif
+
+#include "Buttons.h"
+#include "CaptivePortal.h"
+#include "Config.h"
+#include "Discovery.h"
+#include "Display.h"
+#include "Effects.h"
+#include "Glyphs.h"
+#include "Log.h"
+#include "Net.h"
+#include "SelfTest.h"
+#include "SolarColor.h"
+#include "TimeSource.h"
+#include "Weather.h"
+#include "WebConfig.h"
+
+namespace {
+
+int8_t g_lastVegasMinute = -1;
+
+void enterSetupMode() {
+  net::startAccessPoint();
+  webconfig::begin();
+  captive::begin();
+}
+
+// Joins the network and pulls everything down, or falls back to setup mode.
+// NTP goes first: geolocation and the weather fetch both prefer TLS, and
+// certificate validation needs the clock to be right.
+void bringOnline() {
+  if (!net::connectStation()) {
+    enterSetupMode();
+    return;
+  }
+
+  captive::stop();  // only meaningful while we are the access point
+
+  timesource::syncFromNtp();
+  if (settings.locationAuto && weather::geolocate()) configSave();
+  weather::fetchNow();
+  webconfig::begin();
+  discovery::begin();
+}
+
+// The two right-hand digit tubes plus the symbol tube form a data panel: the
+// lit letter says what the digits mean. Screens rotate on a fixed cadence.
+constexpr unsigned long PANEL_DWELL_MS = 5000;
+
+struct Panel {
+  uint8_t bit;  // DataScreen
+  uint8_t symbol;
+  weather::Reading (*read)();
+};
+
+const Panel PANELS[] = {
+    {SCREEN_TEMPERATURE, SYMBOL_F, weather::temperatureF},
+    {SCREEN_AIR_QUALITY, SYMBOL_A, weather::airQuality},
+    {SCREEN_UV_INDEX, SYMBOL_V, weather::uvIndex},
+    {SCREEN_WIND, SYMBOL_S, weather::windMph},
+    {SCREEN_HUMIDITY, SYMBOL_H, weather::humidity},
+};
+constexpr uint8_t PANEL_COUNT = sizeof(PANELS) / sizeof(PANELS[0]);
+
+void composeDataPanel(uint8_t glyphs[NUM_TUBES]) {
+  // Rotate only through screens the user enabled that also have data, so a
+  // failed endpoint shows as a missing screen rather than five blank seconds.
+  uint8_t available[PANEL_COUNT];
+  uint8_t count = 0;
+  for (uint8_t i = 0; i < PANEL_COUNT; i++) {
+    if ((settings.dataScreens & PANELS[i].bit) && PANELS[i].read().valid) {
+      available[count++] = i;
+    }
+  }
+
+  if (count == 0) {
+    glyphs[TUBE_TEMP_TENS] = GLYPH_BLANK;
+    glyphs[TUBE_TEMP_ONES] = GLYPH_BLANK;
+    glyphs[TUBE_SYMBOL] = GLYPH_BLANK;
+    return;
+  }
+
+  const Panel &panel = PANELS[available[(millis() / PANEL_DWELL_MS) % count]];
+  const int value = panel.read().value;
+
+  // Only two digits are available. Negatives blank the tens tube and values
+  // above 99 pin there, which matters most for AQI in wildfire season.
+  const int shown = constrain(value, -9, 99);
+  const int magnitude = abs(shown);
+
+  glyphs[TUBE_TEMP_TENS] = shown < 0 ? GLYPH_BLANK : magnitude / 10;
+  glyphs[TUBE_TEMP_ONES] = magnitude % 10;
+  glyphs[TUBE_SYMBOL] = panel.symbol;
+}
+
+// Fills the tube buffer from the current time and the rotating data panel.
+void composeDisplay(uint8_t glyphs[NUM_TUBES]) {
+  if (!settings.displayOn) {
+    memset(glyphs, GLYPH_BLANK, NUM_TUBES);
+    return;
+  }
+
+  // Blank the tubes in setup mode. The backlight goes dark too, leaving the
+  // fast-flashing dots as the only sign of what the clock is doing.
+  if (net::mode() == net::MODE_ACCESS_POINT) {
+    memset(glyphs, GLYPH_BLANK, NUM_TUBES);
+    return;
+  }
+
+  const timesource::LocalTime t = timesource::now();
+  if (t.valid) {
+    glyphs[TUBE_HOUR_TENS] = t.hour12 / 10;
+    glyphs[TUBE_HOUR_ONES] = t.hour12 % 10;
+    glyphs[TUBE_MIN_TENS] = t.minute / 10;
+    glyphs[TUBE_MIN_ONES] = t.minute % 10;
+    glyphs[TUBE_SEC_TENS] = t.second / 10;
+    glyphs[TUBE_SEC_ONES] = t.second % 10;
+  } else {
+    for (uint8_t i = TUBE_HOUR_TENS; i <= TUBE_SEC_ONES; i++) {
+      glyphs[i] = GLYPH_BLANK;
+    }
+  }
+
+  composeDataPanel(glyphs);
+}
+
+void updateDots() {
+  if (!settings.displayOn) {
+    display::setDots(false, false);
+    return;
+  }
+
+  if (net::mode() == net::MODE_ACCESS_POINT) {
+    // Flash both dots quickly so setup mode is obvious across the room.
+    const bool on = (millis() / 250) % 2 == 0;
+    display::setDots(on, on);
+    return;
+  }
+
+  const timesource::LocalTime t = timesource::now();
+  const bool on = t.valid && t.second % 2 == 0;
+  display::setDots(on, on);
+}
+
+// Fires on the clock rather than on elapsed time: at every minute divisible by
+// the configured interval, so a setting of 10 runs at :00, :10, :20 and so on.
+void maybeRunVegas() {
+  if (settings.antiPoisonIntervalMinutes == 0) return;
+  if (net::mode() == net::MODE_ACCESS_POINT) return;
+  if (!settings.displayOn || effects::vegasActive()) return;
+
+  const timesource::LocalTime t = timesource::now();
+  if (!t.valid) return;
+  if (t.minute % settings.antiPoisonIntervalMinutes != 0) return;
+
+  // The minute stays divisible for a full 60 seconds; only take the first.
+  if (t.minute == g_lastVegasMinute) return;
+  g_lastVegasMinute = t.minute;
+
+  // A sweep started by hand already covers this slot.
+  if (effects::vegasActive()) return;
+
+  LOG("[vegas] scheduled sweep at %02u:%02u:%02u", t.hour12, t.minute,
+      t.second);
+  effects::vegasStart();
+}
+
+// Runs the sweep on request, ignoring the schedule but not the tube switch —
+// "tubes off" should never light them.
+void requestVegas() {
+  if (!settings.displayOn) {
+    LOG("[vegas] ignored, tubes are off");
+    return;
+  }
+  LOG("[vegas] manual sweep");
+  effects::vegasStart();
+}
+
+#ifdef DEBUG_SERIAL
+// 't' runs the hardware self-test; any other byte dumps current state.
+void handleSerialCommand() {
+  if (!Serial.available()) return;
+  bool test = false;
+  while (Serial.available()) {
+    if (Serial.read() == 't') test = true;
+  }
+  if (test) {
+    selftest::run();
+    return;
+  }
+
+  const timesource::LocalTime t = timesource::now();
+  char clock[16] = "not set";
+  if (t.valid) {
+    snprintf(clock, sizeof(clock), "%02u:%02u:%02u", t.hour12, t.minute,
+             t.second);
+  }
+
+  LOG("--- status ---");
+  LOG("time      %s", clock);
+  const weather::Reading temp = weather::temperatureF();
+  const weather::Reading aqi = weather::airQuality();
+  const weather::Reading uv = weather::uvIndex();
+  const weather::Reading wind = weather::windMph();
+  LOG("weather   %dF %s / aqi %d %s / uv %d %s / wind %d mph %s",
+      temp.value, temp.valid ? "ok" : "--", aqi.value, aqi.valid ? "ok" : "--",
+      uv.value, uv.valid ? "ok" : "--", wind.value, wind.valid ? "ok" : "--");
+  LOG("epoch     %lu.%03u clock / %lu wifi",
+      static_cast<unsigned long>(timesource::epochUtc()),
+      timesource::epochMillis(),
+      static_cast<unsigned long>(WiFi.getTime()));
+  LOG("utcoffset %ld", static_cast<long>(settings.utcOffsetSeconds));
+  {
+    const uint32_t e = timesource::epochUtc();
+    const solarcolor::Rgb c =
+        solarcolor::colorFor(e, settings.latitude, settings.longitude);
+    LOG("solar     elev %s deg  rgb %u,%u,%u",
+        String(solarcolor::elevationDeg(e, settings.latitude,
+                                        settings.longitude), 2).c_str(),
+        c.r, c.g, c.b);
+  }
+  LOG("location  %s,%s", String(settings.latitude, 4).c_str(),
+      String(settings.longitude, 4).c_str());
+  LOG("net       %s", net::mode() == net::MODE_ACCESS_POINT ? "setup AP"
+                      : net::isConnected()                  ? "connected"
+                                                            : "offline");
+  LOG("ip        %s", net::ipAddress().c_str());
+  LOG("transport %s", net::usingTls() ? "https" : "http (tls failed)");
+  LOG("ntp       %s", timesource::everSynced() ? "synced" : "never");
+  LOG("ds3231    %s", timesource::hasDs3231() ? "present" : "absent");
+  LOG("driver    %s", display::isHV5222() ? "HV5222" : "HV5122");
+}
+#endif
+
+void handleButtons() {
+  switch (buttons::poll()) {
+    case buttons::EVENT_SET_LONG:
+      LOG("[main] entering setup mode");
+      enterSetupMode();
+      break;
+
+    case buttons::EVENT_UP_SHORT:
+      settings.displayOn = !settings.displayOn;
+      configSave();
+      break;
+
+    case buttons::EVENT_DOWN_SHORT:
+      settings.backlightMode =
+          (settings.backlightMode + 1) % BACKLIGHT_MODE_COUNT;
+      configSave();
+      break;
+
+    default:
+      break;
+  }
+}
+
+}  // namespace
+
+void setup() {
+  LOG_BEGIN();
+  LOG("[main] NCS314-8C nixie clock");
+
+  buttons::begin();
+  effects::begin();
+  display::begin();
+  LOG("[main] driver: %s", display::isHV5222() ? "HV5222" : "HV5122");
+
+  // Call this outside LOG(): the macro vanishes in release builds, taking any
+  // side effect in its arguments with it.
+  const bool settingsLoaded = configLoad();
+  LOG("[main] %s", settingsLoaded ? "settings loaded"
+                                  : "no valid settings, using defaults");
+
+  timesource::begin();
+  net::begin();
+  bringOnline();
+}
+
+void loop() {
+  net::poll();
+  captive::poll();
+  discovery::poll();
+  webconfig::poll();
+  IF_DEBUG(handleSerialCommand());
+  handleButtons();
+
+  if (webconfig::vegasRequested()) requestVegas();
+  if (webconfig::testRequested()) selftest::run();
+
+  if (webconfig::restartRequested()) {
+    LOG("[main] settings changed, reconnecting");
+    bringOnline();
+  }
+
+  timesource::poll();
+  weather::poll();
+  maybeRunVegas();
+  effects::updateBacklight();
+
+  uint8_t glyphs[NUM_TUBES];
+  composeDisplay(glyphs);
+  effects::vegasApply(glyphs);
+
+  updateDots();
+  display::setAll(glyphs);
+  display::refresh();
+}
