@@ -3,6 +3,7 @@
 #include <Arduino.h>
 
 #include "Display.h"
+#include "Face.h"
 #include "Glyphs.h"
 #include "Log.h"
 #include "Pins.h"
@@ -14,9 +15,18 @@ constexpr unsigned long BACKLIGHT_STEP_MS = 2500;
 constexpr unsigned long DIGIT_STEP_MS = 1200;
 constexpr unsigned long TUBE_STEP_MS = 1000;
 
+bool g_running = false;
+
+// The timer interrupt redraws continuously, so the test must publish through
+// the same path and claim ownership rather than writing the display directly.
+void show(const uint8_t glyphs[NUM_TUBES], bool dots = false) {
+  face::setFrame(glyphs, dots, dots, /*loopOwnsAll=*/true);
+}
+
 void showAll(uint8_t glyph) {
-  for (uint8_t t = 0; t < NUM_TUBES; t++) display::setGlyph(t, glyph);
-  display::refreshNow();
+  uint8_t glyphs[NUM_TUBES];
+  memset(glyphs, glyph, NUM_TUBES);
+  show(glyphs);
 }
 
 // The vendor's pin names and its own source comments disagree about which
@@ -34,6 +44,7 @@ void backlightStep(const char *pinName, uint8_t pin) {
 }  // namespace
 
 void run() {
+  g_running = true;
   LOG("[test] starting; driver is %s",
       display::isHV5222() ? "HV5222" : "HV5122");
 
@@ -44,9 +55,9 @@ void run() {
   analogWrite(PIN_LED_GREEN, 0);
   analogWrite(PIN_LED_BLUE, 0);
 
-  display::setDots(false, false);
-  display::blankAll();
-  display::refreshNow();
+  uint8_t blank[NUM_TUBES];
+  memset(blank, GLYPH_BLANK, NUM_TUBES);
+  show(blank);
   delay(1000);
 
   // Every tube on the same digit. A tube dark for one digit but lit for others
@@ -59,21 +70,23 @@ void run() {
 
   // One tube at a time, so a dark tube can't hide behind its neighbours.
   for (uint8_t tube = 0; tube < NUM_TUBES; tube++) {
-    display::blankAll();
-    display::setGlyph(tube, 8);
-    display::refreshNow();
+    uint8_t one[NUM_TUBES];
+    memset(one, GLYPH_BLANK, NUM_TUBES);
+    one[tube] = 8;
+    show(one);
     LOG("[test] tube %u alone (position %u from the left)", tube + 1, tube + 1);
     delay(TUBE_STEP_MS);
   }
 
   LOG("[test] dots on");
-  display::blankAll();
-  display::setDots(true, true);
-  display::refreshNow();
+  show(blank, /*dots=*/true);
   delay(2000);
 
-  display::setDots(false, false);
+  show(blank);
   LOG("[test] done");
+  g_running = false;
 }
+
+bool isRunning() { return g_running; }
 
 }  // namespace selftest

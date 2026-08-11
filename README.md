@@ -66,6 +66,13 @@ upload fail with `No device found`. Measured over 17 trials: 14/14 succeed
 with the port free, 0/3 with a monitor attached. It is not a timing race and
 retrying does not help — if a retry seems to fix it, a monitor just exited.
 
+**If the board stops appearing as a serial port at all**, a failed upload has
+probably left the application flash partly erased, so nothing boots and USB
+never starts. Watch for PlatformIO auto-detecting some *other* USB serial
+device — that is the tell. **Double-tap the RESET button** to force the
+bootloader, which enumerates on its own regardless of what is in flash, then
+upload again. Nothing is damaged; flash is always rewritable.
+
 > ⚠️ Power everything down before attaching or removing the shield — it
 > generates ~170 V for the tubes. The shield also needs its own 9–12 V supply
 > on the barrel jack; USB alone will not run the high-voltage converter.
@@ -264,9 +271,20 @@ and frame format.
   an `allowTls` argument because ip-api.com's free tier has no TLS, and without
   it that failure marked TLS broken for Open-Meteo too. Open-Meteo is fine over
   HTTPS.
-- **The loop is single-threaded, so long work stalls the web server.** Only
-  reconnect when credentials actually change, and make any notice page's
-  refresh delay cover how long the clock will be busy.
+- **The tubes are driven by a timer interrupt, not the loop.** WiFiS3
+  busy-waits inside its modem layer with no `yield()` hook, for up to ten
+  seconds, so a loop-driven display visibly froze during network work — time
+  still correct underneath, but the digits stopped and then jumped. The
+  interrupt derives the time from the same `millis()` anchor and redraws at
+  60 Hz regardless of what the loop is doing. Measured worst gap between
+  redraws, across NTP and two HTTPS fetches: **17 ms**, one tick period.
+- **Everything reaches the tubes through `face::setFrame()`.** Writing the
+  display from anywhere else means fighting the interrupt for the SPI bus.
+- **The loop is still single-threaded, so long work stalls the web server.**
+  Only reconnect when credentials actually change, make any notice page's
+  refresh delay cover how long the clock will be busy, and don't start a fetch
+  during a Vegas sweep — it cannot start during a fetch, so deferring is
+  enough to keep the two apart.
 - **Adding a field to `Settings` clears stored WiFi credentials**, since the
   struct is CRC'd as a unit. Adding a new *value* to an existing field is free
   — that is how the solar backlight mode and the humidity screen were added.

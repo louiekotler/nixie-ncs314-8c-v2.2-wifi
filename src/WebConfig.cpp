@@ -41,6 +41,8 @@ void drainBody(WiFiClient &c, const String &head, unsigned long deadline) {
     if (c.available()) {
       c.read();
       remaining--;
+    } else {
+      yield();
     }
   }
 }
@@ -429,7 +431,7 @@ void poll() {
   String head;
   head.reserve(512);
   while (client.connected() && millis() < deadline) {
-    if (!client.available()) continue;
+    if (!client.available()) { yield(); continue; }
     head += static_cast<char>(client.read());
     if (head.endsWith("\r\n\r\n")) break;
     if (head.length() > MAX_HEAD_BYTES) break;

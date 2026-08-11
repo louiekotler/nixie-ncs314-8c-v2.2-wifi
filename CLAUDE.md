@@ -29,6 +29,12 @@ for the trial numbers. `lsof /dev/cu.usbmodem*` shows who is holding the port.
 Do not switch to the `cmsis-dap` upload protocol; openocd's flash driver
 arguments are wrong for this board and it fails with `** Programming Failed **`.
 
+If the board's port disappears entirely, a failed upload has left the
+application flash partly erased so nothing boots and USB never enumerates.
+PlatformIO will auto-detect some unrelated USB serial device instead — that is
+the tell. Ask the user to double-tap RESET to force the bootloader; it is not
+recoverable from software alone.
+
 In debug builds any serial byte dumps status and `t` runs the hardware
 self-test. `pio device monitor` needs a TTY, so drive the port with
 PlatformIO's own Python if you are scripting — that is where pyserial lives:
@@ -79,6 +85,18 @@ entry, drop the explicit `Time` line.
   spread. `Ntp.cpp` is the primary source, `WiFi.getTime()` the fallback.
 - **HTTP.** `net::httpGet` takes an `allowTls` flag so one HTTP-only host
   cannot mark TLS broken for the rest.
+- **Display ownership.** `Face` owns the tubes: a 60 Hz GPT timer interrupt
+  redraws them and derives the time itself, because WiFiS3 busy-waits with no
+  `yield()` hook and a loop-driven display froze for seconds during fetches.
+  Publish through `face::setFrame()` and never touch `display::` directly, or
+  two contexts end up driving SPI. Set `loopOwnsAll` when something drives all
+  nine tubes itself — the sweep, the self-test, setup mode, illumination off.
+  Ask for a timer channel via `get_available_timer`; AGT0 belongs to `millis()`
+  and taking it stops the clock. The loop supplies *data* and the interrupt
+  makes every *timing* decision — the data-panel rotation picks its slot from
+  `LocalTime::epochLocal`, the same snapshot the digits come from, so all nine
+  tubes change on one beat. Anything else that cycles should do the same. `face::worstTickGapMs()` in debug builds
+  proves whether anything is still stalling the display.
 - **Blocking work.** The loop is single-threaded, so anything slow stalls the
   web server. `applyForm` returns whether credentials changed and only then
   does `main` call `bringOnline()`; saving from the access point always

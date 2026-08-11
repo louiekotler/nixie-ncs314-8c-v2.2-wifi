@@ -12,6 +12,7 @@
 #include "Discovery.h"
 #include "Display.h"
 #include "Effects.h"
+#include "Face.h"
 #include "Glyphs.h"
 #include "Log.h"
 #include "Net.h"
@@ -50,9 +51,7 @@ void bringOnline() {
 }
 
 // The two right-hand digit tubes plus the symbol tube form a data panel: the
-// lit letter says what the digits mean. Screens rotate on a fixed cadence.
-constexpr unsigned long PANEL_DWELL_MS = 5000;
-
+// lit letter says what the digits mean.
 struct Panel {
   uint8_t bit;  // DataScreen
   uint8_t symbol;
@@ -68,35 +67,29 @@ const Panel PANELS[] = {
 };
 constexpr uint8_t PANEL_COUNT = sizeof(PANELS) / sizeof(PANELS[0]);
 
-void composeDataPanel(uint8_t glyphs[NUM_TUBES]) {
-  // Rotate only through screens the user enabled that also have data, so a
-  // failed endpoint shows as a missing screen rather than five blank seconds.
-  uint8_t available[PANEL_COUNT];
+// Hands the interrupt every screen the user enabled that currently has data,
+// so a failed endpoint drops out of the rotation rather than showing blanks.
+void publishPanel() {
+  face::PanelEntry entries[PANEL_COUNT];
   uint8_t count = 0;
+
   for (uint8_t i = 0; i < PANEL_COUNT; i++) {
-    if ((settings.dataScreens & PANELS[i].bit) && PANELS[i].read().valid) {
-      available[count++] = i;
-    }
+    if (!(settings.dataScreens & PANELS[i].bit)) continue;
+    const weather::Reading r = PANELS[i].read();
+    if (!r.valid) continue;
+
+    // Only two digits are available. Negatives blank the tens tube and values
+    // above 99 pin there, which matters most for AQI in wildfire season.
+    const int shown = constrain(r.value, -9, 99);
+    const int magnitude = abs(shown);
+
+    entries[count].tens = shown < 0 ? GLYPH_BLANK : magnitude / 10;
+    entries[count].ones = magnitude % 10;
+    entries[count].symbol = PANELS[i].symbol;
+    count++;
   }
 
-  if (count == 0) {
-    glyphs[TUBE_TEMP_TENS] = GLYPH_BLANK;
-    glyphs[TUBE_TEMP_ONES] = GLYPH_BLANK;
-    glyphs[TUBE_SYMBOL] = GLYPH_BLANK;
-    return;
-  }
-
-  const Panel &panel = PANELS[available[(millis() / PANEL_DWELL_MS) % count]];
-  const int value = panel.read().value;
-
-  // Only two digits are available. Negatives blank the tens tube and values
-  // above 99 pin there, which matters most for AQI in wildfire season.
-  const int shown = constrain(value, -9, 99);
-  const int magnitude = abs(shown);
-
-  glyphs[TUBE_TEMP_TENS] = shown < 0 ? GLYPH_BLANK : magnitude / 10;
-  glyphs[TUBE_TEMP_ONES] = magnitude % 10;
-  glyphs[TUBE_SYMBOL] = panel.symbol;
+  face::setPanel(entries, count);
 }
 
 // Fills the tube buffer from the current time and the rotating data panel.
@@ -127,25 +120,16 @@ void composeDisplay(uint8_t glyphs[NUM_TUBES]) {
     }
   }
 
-  composeDataPanel(glyphs);
 }
 
-void updateDots() {
-  if (!settings.displayOn) {
-    display::setDots(false, false);
-    return;
-  }
+bool dotsLit() {
+  if (!settings.displayOn) return false;
 
-  if (net::mode() == net::MODE_ACCESS_POINT) {
-    // Flash both dots quickly so setup mode is obvious across the room.
-    const bool on = (millis() / 250) % 2 == 0;
-    display::setDots(on, on);
-    return;
-  }
+  // Flash quickly in setup mode so it is obvious across the room.
+  if (net::mode() == net::MODE_ACCESS_POINT) return (millis() / 250) % 2 == 0;
 
   const timesource::LocalTime t = timesource::now();
-  const bool on = t.valid && t.second % 2 == 0;
-  display::setDots(on, on);
+  return t.valid && t.second % 2 == 0;
 }
 
 // Fires on the clock rather than on elapsed time: at every minute divisible by
@@ -235,6 +219,10 @@ void handleSerialCommand() {
   LOG("ntp       %s", timesource::everSynced() ? "synced" : "never");
   LOG("ds3231    %s", timesource::hasDs3231() ? "present" : "absent");
   LOG("driver    %s", display::isHV5222() ? "HV5222" : "HV5122");
+  LOG("face      %s, worst tick gap %lu ms",
+      face::isRunning() ? "timer" : "loop only",
+      static_cast<unsigned long>(face::worstTickGapMs()));
+  face::resetWorstTickGap();
 }
 #endif
 
@@ -261,6 +249,25 @@ void handleButtons() {
   }
 }
 
+// Publishes the loop's view of the display. The timer interrupt keeps the
+// time digits moving on its own; anything that drives every tube itself says
+// so, and the interrupt then replays this frame verbatim.
+void publishFrame() {
+  publishPanel();
+
+  uint8_t glyphs[NUM_TUBES];
+  composeDisplay(glyphs);
+
+  const bool sweeping = effects::vegasActive();
+  effects::vegasApply(glyphs);
+
+  const bool loopOwnsAll = sweeping || !settings.displayOn ||
+                           net::mode() == net::MODE_ACCESS_POINT;
+
+  const bool dots = dotsLit();
+  face::setFrame(glyphs, dots, dots, loopOwnsAll);
+}
+
 }  // namespace
 
 void setup() {
@@ -280,6 +287,8 @@ void setup() {
 
   timesource::begin();
   net::begin();
+
+  face::begin();
   bringOnline();
 }
 
@@ -299,16 +308,14 @@ void loop() {
     bringOnline();
   }
 
-  timesource::poll();
-  weather::poll();
+  // Blocking work would freeze the sweep mid-flight. It cannot start during a
+  // fetch anyway, the loop being blocked, so deferring is enough.
+  if (!effects::vegasActive()) {
+    timesource::poll();
+    weather::poll();
+  }
   maybeRunVegas();
   effects::updateBacklight();
 
-  uint8_t glyphs[NUM_TUBES];
-  composeDisplay(glyphs);
-  effects::vegasApply(glyphs);
-
-  updateDots();
-  display::setAll(glyphs);
-  display::refresh();
+  publishFrame();
 }

@@ -48,7 +48,7 @@ bool fetch(Client &client, const char *host, uint16_t port, const char *path,
   String statusLine;
   while (client.connected() || client.available()) {
     if (millis() > deadline) { client.stop(); return false; }
-    if (!client.available()) continue;
+    if (!client.available()) { yield(); continue; }
     const char c = client.read();
     if (c == '\n') break;
     if (c != '\r') statusLine += c;
@@ -59,7 +59,7 @@ bool fetch(Client &client, const char *host, uint16_t port, const char *path,
   int newlineRun = 0;
   while (client.connected() || client.available()) {
     if (millis() > deadline) { client.stop(); return false; }
-    if (!client.available()) continue;
+    if (!client.available()) { yield(); continue; }
     const char c = client.read();
     if (c == '\n') {
       if (++newlineRun == 2) break;
@@ -71,7 +71,7 @@ bool fetch(Client &client, const char *host, uint16_t port, const char *path,
   body = "";
   while (client.connected() || client.available()) {
     if (millis() > deadline) break;
-    if (!client.available()) continue;
+    if (!client.available()) { yield(); continue; }
     if (body.length() >= MAX_BODY_BYTES) break;
     body += static_cast<char>(client.read());
   }

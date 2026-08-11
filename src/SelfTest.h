@@ -10,4 +10,7 @@ namespace selftest {
 
 void run();
 
+// True while run() is driving the tubes; yield() must not redraw over it.
+bool isRunning();
+
 }  // namespace selftest

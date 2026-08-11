@@ -23,6 +23,10 @@ void refresh();
 // Forces a shift-out regardless of the refresh interval.
 void refreshNow();
 
+// Shifts a frame out immediately without touching the stored state. Safe to
+// call from an interrupt, provided nothing else drives SPI.
+void writeFrame(const uint8_t glyphs[NUM_TUBES], bool upperDot, bool lowerDot);
+
 // True if the D8 strap reports HV5222 rather than HV5122.
 bool isHV5222();
 

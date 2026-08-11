@@ -8,6 +8,8 @@ struct LocalTime {
   uint8_t hour12;  // 1-12
   uint8_t minute;
   uint8_t second;
+  uint32_t epochLocal;  // local seconds; anything cycling on a boundary
+                        // should derive from this so it moves with the digits
   bool valid;
 };
 

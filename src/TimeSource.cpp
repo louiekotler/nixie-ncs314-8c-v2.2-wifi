@@ -212,6 +212,7 @@ LocalTime now() {
   out.hour12 = hour24 % 12 == 0 ? 12 : hour24 % 12;
   out.minute = static_cast<uint8_t>((secsOfDay / 60) % 60);
   out.second = static_cast<uint8_t>(secsOfDay % 60);
+  out.epochLocal = static_cast<uint32_t>(local);
   out.valid = true;
   return out;
 }

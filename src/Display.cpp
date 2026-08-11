@@ -28,11 +28,12 @@ uint8_t reverseBits(uint8_t b) {
 
 // Each 32-bit word drives three tubes: bits 0-9 / 10-19 / 20-29 are one-hot
 // cathode selects, bits 30/31 are the separator dots.
-uint32_t buildWord(uint8_t left, uint8_t middle, uint8_t right) {
+uint32_t buildWord(uint8_t left, uint8_t middle, uint8_t right, bool upper,
+                   bool lower) {
   uint32_t word = glyphMask(left) | (glyphMask(middle) << 10) |
                   (glyphMask(right) << 20);
-  if (g_lowerDots) word |= LOWER_DOTS_MASK;
-  if (g_upperDots) word |= UPPER_DOTS_MASK;
+  if (lower) word |= LOWER_DOTS_MASK;
+  if (upper) word |= UPPER_DOTS_MASK;
   return word;
 }
 
@@ -84,22 +85,25 @@ void setDots(bool upper, bool lower) {
   g_lowerDots = lower;
 }
 
-void refreshNow() {
-  g_lastRefreshUs = micros();
-
+void writeFrame(const uint8_t glyphs[NUM_TUBES], bool upperDot, bool lowerDot) {
   SPI.beginTransaction(SPISettings(SPI_HZ, MSBFIRST, SPI_MODE2));
   digitalWrite(PIN_LE, LOW);
 
   // Word 2 goes out first — it travels furthest down the daisy chain.
-  writeWord(buildWord(g_glyphs[TUBE_TEMP_TENS], g_glyphs[TUBE_TEMP_ONES],
-                      g_glyphs[TUBE_SYMBOL]));
-  writeWord(buildWord(g_glyphs[TUBE_MIN_ONES], g_glyphs[TUBE_SEC_TENS],
-                      g_glyphs[TUBE_SEC_ONES]));
-  writeWord(buildWord(g_glyphs[TUBE_HOUR_TENS], g_glyphs[TUBE_HOUR_ONES],
-                      g_glyphs[TUBE_MIN_TENS]));
+  writeWord(buildWord(glyphs[TUBE_TEMP_TENS], glyphs[TUBE_TEMP_ONES],
+                      glyphs[TUBE_SYMBOL], upperDot, lowerDot));
+  writeWord(buildWord(glyphs[TUBE_MIN_ONES], glyphs[TUBE_SEC_TENS],
+                      glyphs[TUBE_SEC_ONES], upperDot, lowerDot));
+  writeWord(buildWord(glyphs[TUBE_HOUR_TENS], glyphs[TUBE_HOUR_ONES],
+                      glyphs[TUBE_MIN_TENS], upperDot, lowerDot));
 
   digitalWrite(PIN_LE, HIGH);
   SPI.endTransaction();
+}
+
+void refreshNow() {
+  g_lastRefreshUs = micros();
+  writeFrame(g_glyphs, g_upperDots, g_lowerDots);
 }
 
 void refresh() {
