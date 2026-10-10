@@ -19,6 +19,7 @@ WiFiServer g_server(80);
 bool g_restartRequested = false;
 bool g_testRequested = false;
 bool g_vegasRequested = false;
+unsigned long g_lastRequestMs = 0;
 
 // Exact match on the request target, so "/test" can't be hit by "/testing".
 bool pathIs(const String &requestLine, const char *path) {
@@ -422,9 +423,12 @@ bool vegasRequested() {
   return value;
 }
 
+unsigned long lastRequestMs() { return g_lastRequestMs; }
+
 void poll() {
   WiFiClient client = g_server.available();
   if (!client) return;
+  g_lastRequestMs = millis();
 
   const unsigned long deadline = millis() + REQUEST_TIMEOUT_MS;
 

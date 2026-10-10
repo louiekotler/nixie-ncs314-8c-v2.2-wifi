@@ -12,7 +12,6 @@ const char *AP_SSID = "NixieClock-Setup";
 namespace {
 
 constexpr unsigned long CONNECT_TIMEOUT_MS = 25000;
-constexpr uint8_t CONNECT_ATTEMPTS = 6;
 constexpr unsigned long CONNECT_RETRY_DELAY_MS = 10000;
 constexpr unsigned long HTTP_TIMEOUT_MS = 8000;
 constexpr unsigned long RECONNECT_INTERVAL_MS = 30000;
@@ -90,14 +89,14 @@ void begin() {
   }
 }
 
-bool connectStation() {
+bool connectStation(uint8_t attempts) {
   if (!configHasCredentials()) return false;
 
   if (g_mode == MODE_ACCESS_POINT) LOG("[net] leaving setup AP");
 
-  for (uint8_t attempt = 1; attempt <= CONNECT_ATTEMPTS; attempt++) {
+  for (uint8_t attempt = 1; attempt <= attempts; attempt++) {
     LOG("[net] connecting to %s (attempt %u/%u)", settings.ssid, attempt,
-        CONNECT_ATTEMPTS);
+        attempts);
     WiFi.begin(settings.ssid, settings.password);
 
     const unsigned long deadline = millis() + CONNECT_TIMEOUT_MS;
@@ -108,11 +107,11 @@ bool connectStation() {
     if (WiFi.status() == WL_CONNECTED) break;
 
     LOG("[net] attempt %u failed", attempt);
-    if (attempt < CONNECT_ATTEMPTS) delay(CONNECT_RETRY_DELAY_MS);
+    if (attempt < attempts) delay(CONNECT_RETRY_DELAY_MS);
   }
 
   if (WiFi.status() != WL_CONNECTED) {
-    LOG("[net] connect failed after %u attempts", CONNECT_ATTEMPTS);
+    LOG("[net] connect failed after %u attempts", attempts);
     g_mode = MODE_OFFLINE;
     return false;
   }

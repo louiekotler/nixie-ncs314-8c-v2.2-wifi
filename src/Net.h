@@ -15,9 +15,9 @@ extern const char *AP_SSID;
 
 void begin();
 
-// Tries the stored credentials. Returns true on success, false if it timed out
-// or none are stored.
-bool connectStation();
+// Tries the stored credentials up to `attempts` times. Returns true on
+// success, false if every attempt timed out or none are stored.
+bool connectStation(uint8_t attempts);
 
 // Brings up the setup access point at 192.168.4.1.
 void startAccessPoint();

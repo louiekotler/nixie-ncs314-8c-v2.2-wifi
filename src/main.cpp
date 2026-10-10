@@ -24,19 +24,30 @@
 
 namespace {
 
+// Boot retries for a few minutes to ride out a router that is still coming
+// up. Later retries from setup mode take the access point down while they
+// run, so they make a single attempt.
+constexpr uint8_t BOOT_CONNECT_ATTEMPTS = 6;
+constexpr uint8_t RETRY_CONNECT_ATTEMPTS = 1;
+
+// How long setup mode must sit untouched before trying the network again.
+constexpr unsigned long SETUP_IDLE_RETRY_MS = 5UL * 60 * 1000;
+
 int8_t g_lastVegasMinute = -1;
+unsigned long g_setupEnteredMs = 0;
 
 void enterSetupMode() {
   net::startAccessPoint();
   webconfig::begin();
   captive::begin();
+  g_setupEnteredMs = millis();
 }
 
 // Joins the network and pulls everything down, or falls back to setup mode.
 // NTP goes first: geolocation and the weather fetch both prefer TLS, and
 // certificate validation needs the clock to be right.
-void bringOnline() {
-  if (!net::connectStation()) {
+void bringOnline(uint8_t attempts) {
+  if (!net::connectStation(attempts)) {
     enterSetupMode();
     return;
   }
@@ -48,6 +59,23 @@ void bringOnline() {
   weather::fetchNow();
   webconfig::begin();
   discovery::begin();
+}
+
+// Setup mode is a fallback, not a destination. With credentials stored, a
+// power cut that outlasts the router's reboot, or a knock on SET, would
+// otherwise leave the clock blank until someone notices. Waits while anyone
+// is using the setup page, since a retry takes the access point down.
+void maybeRetryFromSetup() {
+  if (net::mode() != net::MODE_ACCESS_POINT) return;
+  if (!configHasCredentials()) return;
+
+  const unsigned long now = millis();
+  if (now - g_setupEnteredMs < SETUP_IDLE_RETRY_MS) return;
+  const unsigned long lastRequest = webconfig::lastRequestMs();
+  if (lastRequest != 0 && now - lastRequest < SETUP_IDLE_RETRY_MS) return;
+
+  LOG("[main] setup mode idle, retrying the network");
+  bringOnline(RETRY_CONNECT_ATTEMPTS);
 }
 
 // The two right-hand digit tubes plus the symbol tube form a data panel: the
@@ -289,7 +317,7 @@ void setup() {
   net::begin();
 
   face::begin();
-  bringOnline();
+  bringOnline(BOOT_CONNECT_ATTEMPTS);
 }
 
 void loop() {
@@ -303,9 +331,11 @@ void loop() {
   if (webconfig::vegasRequested()) requestVegas();
   if (webconfig::testRequested()) selftest::run();
 
+  maybeRetryFromSetup();
+
   if (webconfig::restartRequested()) {
     LOG("[main] settings changed, reconnecting");
-    bringOnline();
+    bringOnline(BOOT_CONNECT_ATTEMPTS);
   }
 
   // Blocking work would freeze the sweep mid-flight. It cannot start during a

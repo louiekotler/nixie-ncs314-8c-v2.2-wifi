@@ -18,4 +18,7 @@ bool testRequested();
 // Set when the user asked to run the Vegas sweep now.
 bool vegasRequested();
 
+// millis() at the last request served, or 0 if none has been.
+unsigned long lastRequestMs();
+
 }  // namespace webconfig

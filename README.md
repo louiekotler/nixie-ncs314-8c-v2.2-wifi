@@ -285,6 +285,11 @@ and frame format.
   refresh delay cover how long the clock will be busy, and don't start a fetch
   during a Vegas sweep — it cannot start during a fetch, so deferring is
   enough to keep the two apart.
+- **Setup mode must not be a dead end.** Once the clock fell back to its
+  access point it stayed there for good, tubes blank, until someone noticed —
+  after weeks of perfect running, a power cut that outlasted the router's
+  reboot was enough. With credentials stored, an idle setup mode now retries
+  the network every five minutes, holding off while the page is in use.
 - **Adding a field to `Settings` clears stored WiFi credentials**, since the
   struct is CRC'd as a unit. Adding a new *value* to an existing field is free
   — that is how the solar backlight mode and the humidity screen were added.
