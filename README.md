@@ -73,6 +73,14 @@ device — that is the tell. **Double-tap the RESET button** to force the
 bootloader, which enumerates on its own regardless of what is in flash, then
 upload again. Nothing is damaged; flash is always rewritable.
 
+**An upload can report success and still leave the board in its bootloader**,
+so the new sketch never starts: no serial output, no network. It happened in
+2 of about 14 uploads with the port left alone, and in 3 of 3 when a command
+was written to the port 3 seconds after the upload. To check, send `V#` at
+least 20 seconds after an upload: a reply of
+`Arduino Bootloader (SAM-BA extended)` means it is stuck, and uploading again
+starts the sketch.
+
 > ⚠️ Power everything down before attaching or removing the shield — it
 > generates ~170 V for the tubes. The shield also needs its own 9–12 V supply
 > on the barrel jack; USB alone will not run the high-voltage converter.

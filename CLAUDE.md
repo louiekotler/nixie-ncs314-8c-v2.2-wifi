@@ -35,6 +35,11 @@ PlatformIO will auto-detect some unrelated USB serial device instead — that is
 the tell. Ask the user to double-tap RESET to force the bootloader; it is not
 recoverable from software alone.
 
+A successful upload does not prove the sketch is running: now and then the
+board stays in its bootloader (see the README). Before handing the board back,
+confirm the clock's page answers or a debug build prints, and upload again if
+not. Do not write to the port in the first seconds after an upload.
+
 In debug builds any serial byte dumps status and `t` runs the hardware
 self-test. `pio device monitor` needs a TTY, so drive the port with
 PlatformIO's own Python if you are scripting — that is where pyserial lives:
