@@ -127,14 +127,15 @@ const char *statusName(uint8_t s) {
   }
 }
 
+// The bootloader clears RSTSR0 before the sketch runs, taking the power-on and
+// low-voltage flags with it. A cold start still shows as CWSF 0, since only
+// power-on clears it, but a supply dip and the reset pin look identical.
 const char *causeFor(uint8_t r0, uint16_t r1, uint8_t r2) {
-  if (r0 & 0x01) return "power on";
-  if (r0 & 0x0E) return "low voltage";
+  if ((r0 & 0x01) || !(r2 & 0x01)) return "power on";
   if (r1 & 0x03) return "watchdog";
   if (r1 & 0x04) return "software reset";
   if (r1) return "CPU fault";
-  if (r2 & 0x01) return "reset button";
-  return "unknown reset";
+  return "reset pin or low voltage";
 }
 
 const char *triggerName(uint8_t t) {
