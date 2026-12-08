@@ -116,7 +116,7 @@ some routers block multicast on guest networks. Two fallbacks, both dependable:
 **Find it by IP.** Look for the clock in your router's client list. The status
 page also prints the address if you can reach it by any other means.
 
-**Hold SET for two seconds.** The clock leaves your network and brings up its
+**Hold SET (labelled MODE) for two seconds.** The clock leaves your network and brings up its
 own, `NixieClock-Setup`, serving the same page at a fixed **192.168.4.1**. This
 needs no router, no DHCP and no name resolution, so it works even when nothing
 else does — including when you have changed your network's name and the clock
@@ -126,6 +126,8 @@ That last one is the guarantee: there is no state the clock can get into where
 you need a USB cable to recover it.
 
 ## Buttons
+
+The board labels SET as **MODE**.
 
 | Button | Action |
 |--------|--------|
@@ -255,6 +257,12 @@ and frame format.
   changes.** Fine for settings that rarely change; anything written routinely
   goes to its own block through `DataFlashBlockDevice` in one erase and one
   program, which also keeps a write torn by power loss away from the settings.
+- **Sockets do not survive a switch between station and access point.**
+  `WiFiServer::begin()` does nothing while a socket is open, and mDNS keeps
+  its socket too, so both carried on polling the old interface, each poll
+  waiting out the modem's 10 s timeout. Setup mode reached from a live
+  connection ran one loop pass every ten seconds, dots frozen. Restart both
+  on every mode switch.
 - **A bad flash looks like a hardware fault**: fast display flicker, no serial,
   no network — with the uploader having reported success. Reflash the identical
   binary before suspecting power or wiring.

@@ -16,6 +16,7 @@ namespace {
 WiFiUDP g_udp;
 MDNS g_mdns(g_udp);
 bool g_running = false;
+bool g_recordAdded = false;
 
 }  // namespace
 
@@ -28,11 +29,24 @@ void begin() {
   }
 
   // Advertising the web server as well means the clock also shows up in
-  // service browsers, not just to a direct nixie.local lookup.
-  g_mdns.addServiceRecord("Nixie Clock._http", 80, MDNSServiceTCP);
+  // service browsers, not just to a direct hostname lookup. The library
+  // keeps records across restarts, so add it only once.
+  if (!g_recordAdded) {
+    g_mdns.addServiceRecord("Nixie Clock._http", 80, MDNSServiceTCP);
+    g_recordAdded = true;
+  }
 
   g_running = true;
   LOG("[mdns] advertising %s.local", HOSTNAME);
+}
+
+void stop() {
+  if (!g_running) return;
+  // Close the socket without sending goodbye packets: the link they would go
+  // out on is already gone, and each send would block on the modem.
+  g_udp.stop();
+  g_running = false;
+  LOG("[mdns] stopped");
 }
 
 void poll() {

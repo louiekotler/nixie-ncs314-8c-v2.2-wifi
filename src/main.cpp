@@ -38,6 +38,7 @@ int8_t g_lastVegasMinute = -1;
 unsigned long g_setupEnteredMs = 0;
 
 void enterSetupMode() {
+  discovery::stop();
   net::startAccessPoint();
   webconfig::begin();
   captive::begin();

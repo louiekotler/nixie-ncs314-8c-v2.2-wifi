@@ -4,6 +4,8 @@
 
 namespace webconfig {
 
+// Starts the web server, or restarts it on the current interface. Call after
+// every switch between station and access point.
 void begin();
 
 // Serves at most one request per call. Poll from loop().

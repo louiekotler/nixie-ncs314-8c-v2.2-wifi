@@ -421,7 +421,8 @@ void sendSaved(WiFiClient &c, bool reconnecting) {
     sendNotice(c, "Saved",
                "Reconnecting to WiFi. This page returns in about half a "
                "minute &mdash; if the network name changed, rejoin your own "
-               "WiFi first.", 30);
+               "WiFi first. If the clock cannot join, it returns to setup "
+               "mode within 5 minutes.", 30);
   } else {
     sendNotice(c, "Saved", "Applied. Refreshing&hellip;", 2);
   }
@@ -429,7 +430,13 @@ void sendSaved(WiFiClient &c, bool reconnecting) {
 
 }  // namespace
 
-void begin() { g_server.begin(); }
+void begin() {
+  // WiFiServer::begin() is a no-op while a socket is open, so after a switch
+  // between station and access point the server would keep polling a socket
+  // on the old interface. Each poll then waits out the modem's 10 s timeout.
+  g_server.end();
+  g_server.begin();
+}
 
 bool restartRequested() {
   const bool value = g_restartRequested;
