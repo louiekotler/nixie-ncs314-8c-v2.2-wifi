@@ -4,6 +4,7 @@
 #include <WiFiS3.h>
 
 #include "Config.h"
+#include "Diag.h"
 #include "Log.h"
 #include "Net.h"
 #include "Ntp.h"
@@ -168,6 +169,7 @@ bool syncFromNtp() {
   const uint32_t epoch = epochUtc();
   g_everSynced = true;
   g_lastSyncMs = millis();
+  diag::clockSynced();
 
   // Certificate validation needs a plausible clock, so TLS is worth another
   // try now that we have one.

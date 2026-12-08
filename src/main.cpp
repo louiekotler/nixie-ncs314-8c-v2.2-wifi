@@ -9,6 +9,7 @@
 #include "Buttons.h"
 #include "CaptivePortal.h"
 #include "Config.h"
+#include "Diag.h"
 #include "Discovery.h"
 #include "Display.h"
 #include "Effects.h"
@@ -46,8 +47,15 @@ void enterSetupMode() {
 // Joins the network and pulls everything down, or falls back to setup mode.
 // NTP goes first: geolocation and the weather fetch both prefer TLS, and
 // certificate validation needs the clock to be right.
-void bringOnline(uint8_t attempts) {
-  if (!net::connectStation(attempts)) {
+void bringOnline(uint8_t attempts, diag::Trigger trigger) {
+  diag::Join join;
+  const bool joined = net::connectStation(attempts, join);
+  diag::recordJoin(trigger,
+                   joined                   ? diag::OUTCOME_JOINED
+                   : configHasCredentials() ? diag::OUTCOME_FAILED
+                                            : diag::OUTCOME_NO_CREDENTIALS,
+                   join);
+  if (!joined) {
     enterSetupMode();
     return;
   }
@@ -75,7 +83,7 @@ void maybeRetryFromSetup() {
   if (lastRequest != 0 && now - lastRequest < SETUP_IDLE_RETRY_MS) return;
 
   LOG("[main] setup mode idle, retrying the network");
-  bringOnline(RETRY_CONNECT_ATTEMPTS);
+  bringOnline(RETRY_CONNECT_ATTEMPTS, diag::TRIGGER_SETUP_RETRY);
 }
 
 // The two right-hand digit tubes plus the symbol tube form a data panel: the
@@ -258,6 +266,7 @@ void handleButtons() {
   switch (buttons::poll()) {
     case buttons::EVENT_SET_LONG:
       LOG("[main] entering setup mode");
+      diag::recordSetupButton();
       enterSetupMode();
       break;
 
@@ -301,6 +310,7 @@ void publishFrame() {
 void setup() {
   LOG_BEGIN();
   LOG("[main] NCS314-8C nixie clock");
+  diag::begin();
 
   buttons::begin();
   effects::begin();
@@ -317,7 +327,7 @@ void setup() {
   net::begin();
 
   face::begin();
-  bringOnline(BOOT_CONNECT_ATTEMPTS);
+  bringOnline(BOOT_CONNECT_ATTEMPTS, diag::TRIGGER_BOOT);
 }
 
 void loop() {
@@ -335,7 +345,7 @@ void loop() {
 
   if (webconfig::restartRequested()) {
     LOG("[main] settings changed, reconnecting");
-    bringOnline(BOOT_CONNECT_ATTEMPTS);
+    bringOnline(BOOT_CONNECT_ATTEMPTS, diag::TRIGGER_FORM);
   }
 
   // Blocking work would freeze the sweep mid-flight. It cannot start during a

@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 
+#include "Diag.h"
+
 namespace net {
 
 enum Mode : uint8_t {
@@ -15,9 +17,10 @@ extern const char *AP_SSID;
 
 void begin();
 
-// Tries the stored credentials up to `attempts` times. Returns true on
-// success, false if every attempt timed out or none are stored.
-bool connectStation(uint8_t attempts);
+// Tries the stored credentials up to `attempts` times, recording each
+// attempt in `join`. Returns true on success, false if every attempt failed
+// or none are stored.
+bool connectStation(uint8_t attempts, diag::Join &join);
 
 // Brings up the setup access point at 192.168.4.1.
 void startAccessPoint();

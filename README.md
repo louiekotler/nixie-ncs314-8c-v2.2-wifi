@@ -190,6 +190,7 @@ src/
   SelfTest.*      backlight and cathode walk-through
   SolarColor.*    sun elevation -> backlight colour
   Log.*           serial logging, compiled out in release
+  Diag.*          connection log in data flash, shown on the web page
 docs/hardware.md  pin map, shift-register frame format, glyph tables
 ```
 
@@ -250,6 +251,10 @@ and frame format.
   trip be subtracted — about 20 ms against an NTP-synced Mac, versus ±500 ms.
 - **`WL_CONNECTED` precedes the DHCP lease.** Wait for a non-zero
   `WiFi.localIP()` or requests go out from `0.0.0.0`.
+- **The `EEPROM` library erases a 1 KB data-flash block for every byte it
+  changes.** Fine for settings that rarely change; anything written routinely
+  goes to its own block through `DataFlashBlockDevice` in one erase and one
+  program, which also keeps a write torn by power loss away from the settings.
 - **A bad flash looks like a hardware fault**: fast display flicker, no serial,
   no network — with the uploader having reported success. Reflash the identical
   binary before suspecting power or wiring.
@@ -290,6 +295,13 @@ and frame format.
   after weeks of perfect running, a power cut that outlasted the router's
   reboot was enough. With credentials stored, an idle setup mode now retries
   the network every five minutes, holding off while the page is in use.
+- **Join failures are kept across power cycles.** A clock switched off nightly
+  boots daily, so the evidence of a failed join must outlive the next boot.
+  The Diagnostics page (`/log`) shows each join: reset cause, the WiFi status
+  every attempt ended on, and after a total failure whether the network was
+  visible in a scan. A link without a DHCP lease counts as a failed attempt
+  and is retried, and halfway through the attempts the modem's WiFi stack is
+  reset in case it came up wedged.
 - **Adding a field to `Settings` clears stored WiFi credentials**, since the
   struct is CRC'd as a unit. Adding a new *value* to an existing field is free
   — that is how the solar backlight mode and the humidity screen were added.

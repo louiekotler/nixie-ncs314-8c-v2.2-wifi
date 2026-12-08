@@ -3,6 +3,7 @@
 #include <WiFiS3.h>
 
 #include "Config.h"
+#include "Diag.h"
 #include "Log.h"
 
 namespace net {
@@ -89,47 +90,95 @@ void begin() {
   }
 }
 
-bool connectStation(uint8_t attempts) {
+namespace {
+
+// After every attempt failed: is the network even on the air? Separates a
+// router that is down or out of range from one the modem cannot join.
+void scanFor(const char *ssid, diag::Join &join) {
+  // The modem keeps retrying the failed join in the background, and an
+  // ESP32 refuses to scan mid-connect: stop it first or the scan sees nothing.
+  WiFi.disconnect();
+  const int8_t found = WiFi.scanNetworks();
+  if (found < 0) return;  // networksSeen stays SCAN_NONE
+
+  join.networksSeen = static_cast<uint8_t>(found);
+  for (int8_t i = 0; i < found; i++) {
+    if (strcmp(WiFi.SSID(i), ssid) != 0) continue;
+    const int8_t rssi = static_cast<int8_t>(WiFi.RSSI(i));
+    if (join.ssidSeen && rssi <= join.rssi) continue;
+    join.ssidSeen = true;
+    join.rssi = rssi;
+    join.channel = WiFi.channel(i);
+  }
+  LOG("[net] scan: %d networks, %s %s", found, ssid,
+      join.ssidSeen ? "visible" : "not visible");
+}
+
+}  // namespace
+
+bool connectStation(uint8_t attempts, diag::Join &join) {
+  join = diag::Join{};
   if (!configHasCredentials()) return false;
 
   if (g_mode == MODE_ACCESS_POINT) LOG("[net] leaving setup AP");
 
-  for (uint8_t attempt = 1; attempt <= attempts; attempt++) {
+  attempts = min(attempts, diag::MAX_ATTEMPTS);
+  const unsigned long started = millis();
+  bool joined = false;
+
+  for (uint8_t attempt = 1; attempt <= attempts && !joined; attempt++) {
     LOG("[net] connecting to %s (attempt %u/%u)", settings.ssid, attempt,
         attempts);
+
+    // Re-issuing a join to a modem still busy with the last one can be
+    // refused, so drop it first. Halfway through, reset the modem's WiFi
+    // stack outright in case it came up wedged at power-on.
+    if (attempt > 1) {
+      if (attempt == attempts / 2 + 1) {
+        WiFi.end();
+      } else {
+        WiFi.disconnect();
+      }
+    }
     WiFi.begin(settings.ssid, settings.password);
 
-    const unsigned long deadline = millis() + CONNECT_TIMEOUT_MS;
+    unsigned long deadline = millis() + CONNECT_TIMEOUT_MS;
     while (WiFi.status() != WL_CONNECTED && millis() < deadline) {
       delay(250);
     }
 
-    if (WiFi.status() == WL_CONNECTED) break;
+    uint8_t status = WiFi.status();
+    if (status == WL_CONNECTED) {
+      // WL_CONNECTED means associated, which happens before DHCP hands out a
+      // lease. Without this wait the first requests go out with no address.
+      deadline = millis() + CONNECT_TIMEOUT_MS;
+      while (!hasAddress() && millis() < deadline) {
+        delay(100);
+      }
+      if (hasAddress()) {
+        joined = true;
+      } else {
+        status |= diag::STATUS_NO_ADDRESS;
+      }
+    }
+    join.status[join.attempts++] = status;
 
-    LOG("[net] attempt %u failed", attempt);
-    if (attempt < attempts) delay(CONNECT_RETRY_DELAY_MS);
+    if (!joined) {
+      LOG("[net] attempt %u failed, status 0x%02X", attempt, status);
+      if (attempt < attempts) delay(CONNECT_RETRY_DELAY_MS);
+    }
   }
 
-  if (WiFi.status() != WL_CONNECTED) {
+  join.seconds = static_cast<uint16_t>((millis() - started) / 1000);
+
+  if (!joined) {
     LOG("[net] connect failed after %u attempts", attempts);
     g_mode = MODE_OFFLINE;
+    scanFor(settings.ssid, join);
     return false;
   }
 
-  const unsigned long deadline = millis() + CONNECT_TIMEOUT_MS;
-
-  // WL_CONNECTED means associated, which happens before DHCP hands out a
-  // lease. Without this wait the first requests go out with no address.
-  while (!hasAddress() && millis() < deadline) {
-    delay(100);
-  }
-
-  if (!hasAddress()) {
-    LOG("[net] associated but no DHCP lease");
-    g_mode = MODE_OFFLINE;
-    return false;
-  }
-
+  join.rssi = static_cast<int8_t>(WiFi.RSSI());
   g_mode = MODE_STATION;
   LOG("[net] connected, ip %s", ipAddress().c_str());
   return true;

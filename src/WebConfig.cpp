@@ -3,6 +3,7 @@
 #include <WiFiS3.h>
 
 #include "Config.h"
+#include "Diag.h"
 #include "Discovery.h"
 #include "Net.h"
 #include "TimeSource.h"
@@ -150,6 +151,7 @@ void sendStyle(WiFiClient &c) {
             "margin:0;padding:24px;display:flex;justify-content:center}"
             "main{width:100%;max-width:34rem}"
             "h1{font-size:1.3rem;margin:0 0 .25rem;color:#ff9d3c;letter-spacing:.02em}"
+            "a{color:#ff9d3c}"
             "p.sub{margin:0 0 1.5rem;color:#8a8175;font-size:.85rem}"
             "fieldset{border:1px solid #34302a;border-radius:8px;margin:0 0 1rem;padding:1rem}"
             "legend{color:#ff9d3c;font-size:.75rem;text-transform:uppercase;"
@@ -349,7 +351,7 @@ void sendForm(WiFiClient &c) {
             "</fieldset>"));
 }
 
-void sendPage(WiFiClient &c) {
+void sendHead(WiFiClient &c, const char *title) {
   c.println(F("HTTP/1.1 200 OK"));
   c.println(F("Content-Type: text/html; charset=utf-8"));
   c.println(F("Connection: close"));
@@ -357,13 +359,37 @@ void sendPage(WiFiClient &c) {
 
   c.print(F("<!doctype html><html><head><meta charset=utf-8>"
             "<meta name=viewport content='width=device-width,initial-scale=1'>"
-            "<title>Nixie Clock</title>"));
+            "<title>"));
+  c.print(title);
+  c.print(F("</title>"));
   sendStyle(c);
-  c.print(F("</head><body><main><h1>Nixie Clock</h1>"
+  c.print(F("</head><body><main>"));
+}
+
+void sendPage(WiFiClient &c) {
+  sendHead(c, "Nixie Clock");
+  c.print(F("<h1>Nixie Clock</h1>"
             "<p class=sub>NCS314-8C on Arduino UNO R4 WiFi</p>"));
   sendStatus(c);
   sendForm(c);
-  c.print(F("</main></body></html>"));
+  c.print(F("<p class=sub><a href=/log>Diagnostics</a></p>"
+            "</main></body></html>"));
+}
+
+void sendDiagnostics(WiFiClient &c) {
+  sendHead(c, "Diagnostics");
+  c.print(F("<h1>Diagnostics</h1><p class=sub><a href=/>Back to settings</a>"
+            "</p><fieldset><legend>This start</legend><dl>"
+            "<dt>Reset cause</dt><dd>"));
+  c.print(diag::resetCause());
+  c.print(F("</dd><dt>Uptime</dt><dd>"));
+  c.print(millis() / 60000UL);
+  c.print(F(" min</dd><dt>WiFi firmware</dt><dd>"));
+  c.print(WiFi.firmwareVersion());
+  c.print(F("</dd></dl></fieldset>"
+            "<fieldset><legend>Connection log</legend><dl>"));
+  diag::printHtml(c);
+  c.print(F("</dl></fieldset></main></body></html>"));
 }
 
 // `refreshSeconds` should cover however long the clock will be too busy to
@@ -477,6 +503,8 @@ void poll() {
         applyForm(body) || net::mode() == net::MODE_ACCESS_POINT;
     sendSaved(client, reconnect);
     g_restartRequested = reconnect;
+  } else if (pathIs(line, "/log")) {
+    sendDiagnostics(client);
   } else {
     sendPage(client);
   }
